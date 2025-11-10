@@ -1,0 +1,71 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Helper function to check if user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    // Access codes collection - allow read for authenticated users
+    // Note: Users sign in anonymously first, then validate code
+    match /accessCodes/{codeId} {
+      allow read: if isAuthenticated();
+      allow write: if false; // Only admins can write (handled server-side)
+    }
+    
+    // Rides collection - new structure: rides/{driverName}/trips/{tripId}
+    match /rides/{driverName}/trips/{tripId} {
+      // Allow read/write if user is authenticated
+      // In production, you might want to add additional checks:
+      // - Verify driverName matches the authenticated user's driver name
+      // - Check if user has access to this specific driver's data
+      allow read, write: if isAuthenticated();
+      
+      // Header subcollection
+      match /header/{headerId} {
+        allow read, write: if isAuthenticated();
+      }
+      
+      // Fuel subcollection
+      match /fuel/{fuelId} {
+        allow read, write: if isAuthenticated();
+      }
+      
+      // Border crossing subcollection
+      match /border_crossing/{borderId} {
+        allow read, write: if isAuthenticated();
+      }
+      
+      // Stops subcollection
+      match /stops/{stopId} {
+        allow read, write: if isAuthenticated();
+      }
+    }
+    
+    // Legacy drivers collection - keep for backward compatibility
+    // Allow read/write for migration purposes, but new data should use rides/
+    match /drivers/{driverId}/cestaky/{tripId} {
+      allow read, write: if isAuthenticated();
+      
+      // Legacy subcollections
+      match /tankovania/{refuelingId} {
+        allow read, write: if isAuthenticated();
+      }
+      
+      match /prechody/{borderId} {
+        allow read, write: if isAuthenticated();
+      }
+      
+      match /zastavky/{stopId} {
+        allow read, write: if isAuthenticated();
+      }
+    }
+    
+    // Deny all other access
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
+

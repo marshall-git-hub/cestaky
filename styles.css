@@ -868,3 +868,227 @@ html {
     padding-bottom: 8px;
     border-bottom: 1px solid var(--border-color);
 }
+
+/* Form Divider */
+.form-divider {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 24px 0;
+}
+
+.form-divider-line {
+    flex: 1;
+    height: 1px;
+    background: var(--border-color);
+}
+
+.form-divider-text {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    padding: 0 8px;
+}
+
+/* Confirm Button */
+.btn-confirm {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 12px 20px;
+    background: linear-gradient(135deg, #10B981 0%, #059669 100%);
+    color: var(--neutral-white);
+    border: none;
+    border-radius: 10px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: var(--shadow);
+    width: 100%;
+}
+
+.btn-confirm:hover {
+    background: linear-gradient(135deg, #059669 0%, #10B981 100%);
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-md);
+}
+
+.btn-confirm .material-symbols-outlined {
+    font-size: 18px;
+}
+
+/* Confirmed Entry (Card View) - Smaller/Simpler by default */
+.confirmed-entry {
+    background: linear-gradient(to bottom, var(--neutral-white) 0%, var(--muted-bg) 100%);
+    border: 1.5px solid #10B981;
+    border-radius: 10px;
+    padding: 12px;
+    box-shadow: var(--shadow-sm);
+}
+
+.confirmed-entry-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+    padding-bottom: 8px;
+    border-bottom: 1.5px solid #10B981;
+}
+
+.confirmed-entry-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.confirmed-entry-title .material-symbols-outlined {
+    font-size: 18px;
+    color: #10B981;
+}
+
+.confirmed-entry-actions {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+
+.confirmed-entry .btn-remove {
+    width: 32px;
+    height: 32px;
+}
+
+.confirmed-entry .btn-remove svg {
+    width: 14px;
+    height: 14px;
+}
+
+.btn-edit {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    background: rgba(37, 99, 235, 0.1);
+    color: var(--primary-blue);
+    border: 1.5px solid rgba(37, 99, 235, 0.2);
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.btn-edit:hover {
+    background: rgba(37, 99, 235, 0.15);
+    border-color: rgba(37, 99, 235, 0.3);
+    transform: scale(1.05);
+}
+
+.btn-edit .material-symbols-outlined {
+    font-size: 16px;
+}
+
+.confirmed-entry-content {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.confirmed-entry-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    padding: 4px 0;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.confirmed-entry-row:last-child {
+    border-bottom: none;
+}
+
+.confirmed-entry-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    flex: 0 0 100px;
+}
+
+.confirmed-entry-value {
+    font-size: 12px;
+    color: var(--text-primary);
+    text-align: right;
+    flex: 1;
+    word-break: break-word;
+}
+
+/* Compact Mode */
+.dynamic-container.compact-mode .dynamic-entry,
+.dynamic-container.compact-mode .confirmed-entry {
+    padding: 12px;
+    margin-bottom: 8px;
+}
+
+.dynamic-container.compact-mode .confirmed-entry-header {
+    margin-bottom: 8px;
+    padding-bottom: 8px;
+}
+
+.dynamic-container.compact-mode .confirmed-entry-content {
+    gap: 6px;
+}
+
+.dynamic-container.compact-mode .confirmed-entry-row {
+    padding: 4px 0;
+    font-size: 12px;
+}
+
+.dynamic-container.compact-mode .confirmed-entry-label {
+    font-size: 12px;
+    flex: 0 0 100px;
+}
+
+.dynamic-container.compact-mode .confirmed-entry-value {
+    font-size: 12px;
+}
+
+.dynamic-container.compact-mode .confirmed-entry-title {
+    font-size: 13px;
+}
+
+.dynamic-container.compact-mode .dynamic-entry-header {
+    margin-bottom: 12px;
+    padding-bottom: 10px;
+}
+
+.dynamic-container.compact-mode .form-group {
+    margin-bottom: 12px;
+}
+
+.dynamic-container.compact-mode .form-row {
+    gap: 12px;
+}
+
+/* Mobile adjustments for compact mode */
+@media (max-width: 480px) {
+    .confirmed-entry-row {
+        flex-direction: column;
+        gap: 4px;
+    }
+    
+    .confirmed-entry-label {
+        flex: 0 0 auto;
+    }
+    
+    .confirmed-entry-value {
+        text-align: left;
+    }
+    
+    .dynamic-container.compact-mode .confirmed-entry-row {
+        flex-direction: row;
+    }
+}
