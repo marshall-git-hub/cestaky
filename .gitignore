@@ -1,0 +1,18 @@
+# Firebase service account key (DO NOT COMMIT THIS!)
+serviceAccountKey.json
+
+# Node modules
+node_modules/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Environment variables
+.env
+.env.local
+
+# OS files
+.DS_Store
+Thumbs.db
+

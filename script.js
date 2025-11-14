@@ -232,41 +232,90 @@ async function handleLogin() {
         // Store driver name in global variable
         driverName = driverNameFromDoc || 'Vodič';
         
-        // Pre-fill vehicle plate from access code (editable)
-        const vehiclePlateInput = document.getElementById('vehiclePlate');
-        if (vehiclePlateInput && vehiclePlateFromDoc) {
-            vehiclePlateInput.value = vehiclePlateFromDoc;
-            vehiclePlateInput.readOnly = false;
-        }
-        
-        // Pre-fill trailer plate from access code (editable)
-        const trailerPlateInput = document.getElementById('trailerPlate');
-        if (trailerPlateInput && trailerPlateFromDoc) {
-            trailerPlateInput.value = trailerPlateFromDoc;
-            trailerPlateInput.readOnly = false;
-        }
-        
         // Update header with driver name
         updateHeaderDriverName();
         
-        // Show main content and header - ensure they're visible
-        const mainContent = document.querySelector('.main-content');
-        if (mainContent) {
-            mainContent.style.display = 'block';
+        // Set view to history BEFORE showing content to avoid flash
+        currentView = 'history';
+        
+        // Hide tab navigation IMMEDIATELY to prevent flash
+        const tabNav = document.getElementById('tabNavigation');
+        if (tabNav) {
+            tabNav.classList.add('hidden');
+        }
+        const finishBtn = document.getElementById('finishRideContainer');
+        if (finishBtn) {
+            finishBtn.classList.add('hidden');
+        }
+        const backBtn = document.getElementById('backBtn');
+        if (backBtn) {
+            backBtn.classList.add('hidden');
+        }
+        const syncChip = document.getElementById('syncChip');
+        if (syncChip) {
+            syncChip.classList.add('hidden');
+        }
+        const headerLogoutBtn = document.getElementById('headerLogoutBtn');
+        if (headerLogoutBtn) {
+            headerLogoutBtn.classList.remove('hidden');
         }
         
-        const header = document.querySelector('.app-header');
-        if (header) {
-            header.style.display = 'block';
-        }
+        // Hide all sections FIRST before anything else to prevent flash
+        document.querySelectorAll('.content-section').forEach(sec => {
+            sec.classList.remove('active');
+        });
         
         // Load or create current ride
         await ensureCurrentRide();
         
-        // Redirect to history page after login - with a small delay to ensure DOM is ready
-        setTimeout(() => {
-            navigateToHistory();
-        }, 100);
+        // Pre-fill vehicle plate from access code (editable) - do this AFTER ensureCurrentRide
+        // Use requestAnimationFrame to ensure loadRideData has completed
+        requestAnimationFrame(() => {
+            // Only set if empty (don't overwrite existing saved data)
+            const vehiclePlateInput = document.getElementById('vehiclePlate');
+            if (vehiclePlateInput && vehiclePlateFromDoc && (!vehiclePlateInput.value || vehiclePlateInput.value.trim() === '')) {
+                vehiclePlateInput.value = vehiclePlateFromDoc;
+                vehiclePlateInput.readOnly = false;
+                // Only trigger autosave if trip exists, otherwise it will be saved when trip is created
+                if (currentTripId) {
+                    autosaveHeader();
+                }
+            }
+            
+            // Pre-fill trailer plate from access code (editable) - only if empty
+            const trailerPlateInput = document.getElementById('trailerPlate');
+            if (trailerPlateInput && trailerPlateFromDoc && (!trailerPlateInput.value || trailerPlateInput.value.trim() === '')) {
+                trailerPlateInput.value = trailerPlateFromDoc;
+                trailerPlateInput.readOnly = false;
+                // Only trigger autosave if trip exists, otherwise it will be saved when trip is created
+                if (currentTripId) {
+                    autosaveHeader();
+                }
+            }
+        });
+        
+        // Show history section immediately (already hidden all sections above)
+        const historySection = document.getElementById('section-history');
+        if (historySection) {
+            historySection.classList.add('active');
+        }
+        
+        // Use requestAnimationFrame to ensure DOM is ready before showing content
+        requestAnimationFrame(() => {
+            // Show main content and header - ensure they're visible
+            const mainContent = document.querySelector('.main-content');
+            if (mainContent) {
+                mainContent.style.display = 'block';
+            }
+            
+            const header = document.querySelector('.app-header');
+            if (header) {
+                header.style.display = 'block';
+            }
+            
+            // Load history after view is set
+            loadRideHistory();
+        });
         
         autosaveHeader();
     } catch (e) {
@@ -384,6 +433,8 @@ function autosaveHeader() {
         lastUpdatedAt: firebase.firestore.FieldValue.serverTimestamp(),
     };
     hasPendingWrites = true; updateSyncChip();
+    // Update header to show total km
+    updateHeaderDriverName();
     debounce('header', async () => {
         // Save header to subcollection
         await docRef.collection('header').doc('data').set(header, { merge: true });
@@ -404,6 +455,16 @@ function saveSubEntry(collectionName, idSuffix, data) {
     hasPendingWrites = true; updateSyncChip();
     debounce(`${collectionName}-${idSuffix}`, async () => {
         await base.collection(collectionName).doc(idSuffix).set(data, { merge: true });
+        computePendingWrites();
+    });
+}
+
+function deleteSubEntry(collectionName, idSuffix) {
+    const base = getTripDocRef();
+    if (!base) return;
+    hasPendingWrites = true; updateSyncChip();
+    debounce(`delete-${collectionName}-${idSuffix}`, async () => {
+        await base.collection(collectionName).doc(idSuffix).delete();
         computePendingWrites();
     });
 }
@@ -458,7 +519,9 @@ function addRefueling() {
         return;
     }
     
-    refuelingCount++;
+    // Get next number based on existing entries
+    const nextNumber = getNextRefuelingNumber();
+    refuelingCount = Math.max(refuelingCount, nextNumber);
     const container = document.getElementById('refuelingContainer');
     
     // Remove empty state if present
@@ -482,11 +545,9 @@ function addRefueling() {
         </div>
         <div class="form-row">
             <div class="form-group">
-                <label>Dátum</label>
                 <input type="date" name="refuelingDate_${refuelingCount}" required>
             </div>
             <div class="form-group">
-                <label>Čas</label>
                 <input type="time" name="refuelingTime_${refuelingCount}" required>
             </div>
         </div>
@@ -497,17 +558,17 @@ function addRefueling() {
         <div class="form-row">
             <div class="form-group">
                 <label>Množstvo (l)</label>
-                <input type="number" name="refuelingAmount_${refuelingCount}" step="0.1" placeholder="0.0" required>
+                <input type="number" name="refuelingAmount_${refuelingCount}" step="0.1" placeholder="0.0" inputmode="decimal" required>
             </div>
             <div class="form-group">
                 <label>Cena celkom (€)</label>
-                <input type="number" name="refuelingTotalPrice_${refuelingCount}" step="0.01" placeholder="0.00" required>
+                <input type="number" name="refuelingTotalPrice_${refuelingCount}" step="0.01" placeholder="0.00" inputmode="decimal" required>
             </div>
         </div>
         <div class="form-row">
             <div class="form-group">
                 <label>Stav tachometra (km)</label>
-                <input type="number" name="refuelingOdometer_${refuelingCount}" step="0.1" placeholder="0" required>
+                <input type="number" name="refuelingOdometer_${refuelingCount}" step="0.1" placeholder="0" inputmode="decimal" required>
             </div>
         </div>
         <div class="form-group">
@@ -544,12 +605,17 @@ function addRefueling() {
 function removeRefueling(id) {
     const entry = document.getElementById(`refueling-${id}`);
     if (entry) {
+        // Delete from Firebase first
+        deleteSubEntry('fuel', `refueling-${id}`);
+        
+        // Then remove from DOM
         entry.remove();
         
         // Check if container is empty and show empty state
         const container = document.getElementById('refuelingContainer');
         if (container.children.length === 0) {
             container.innerHTML = '<p class="empty-state">Zatiaľ žiadne tankovania</p>';
+            refuelingCount = 0; // Reset counter
         } else {
             updateContainerCompactMode('refuelingContainer');
         }
@@ -701,11 +767,9 @@ function editRefueling(id) {
         </div>
         <div class="form-row">
             <div class="form-group">
-                <label>Dátum</label>
                 <input type="date" name="refuelingDate_${id}" value="${values.date || ''}" required>
             </div>
             <div class="form-group">
-                <label>Čas</label>
                 <input type="time" name="refuelingTime_${id}" value="${values.time || ''}" required>
             </div>
         </div>
@@ -716,17 +780,17 @@ function editRefueling(id) {
         <div class="form-row">
             <div class="form-group">
                 <label>Množstvo (l)</label>
-                <input type="number" name="refuelingAmount_${id}" value="${values.amount || ''}" step="0.1" placeholder="0.0" required>
+                <input type="number" name="refuelingAmount_${id}" value="${values.amount || ''}" step="0.1" placeholder="0.0" inputmode="decimal" required>
             </div>
             <div class="form-group">
                 <label>Cena celkom (€)</label>
-                <input type="number" name="refuelingTotalPrice_${id}" value="${values.totalPrice || ''}" step="0.01" placeholder="0.00" required>
+                <input type="number" name="refuelingTotalPrice_${id}" value="${values.totalPrice || ''}" step="0.01" placeholder="0.00" inputmode="decimal" required>
             </div>
         </div>
         <div class="form-row">
             <div class="form-group">
                 <label>Stav tachometra (km)</label>
-                <input type="number" name="refuelingOdometer_${id}" value="${values.odometer || ''}" step="0.1" placeholder="0" required>
+                <input type="number" name="refuelingOdometer_${id}" value="${values.odometer || ''}" step="0.1" placeholder="0" inputmode="decimal" required>
             </div>
         </div>
         <div class="form-group">
@@ -850,7 +914,9 @@ function addBorderCrossing() {
         return;
     }
     
-    borderCrossingCount++;
+    // Get next number based on existing entries
+    const nextNumber = getNextBorderCrossingNumber();
+    borderCrossingCount = Math.max(borderCrossingCount, nextNumber);
     const container = document.getElementById('borderCrossingContainer');
     
     // Remove empty state if present
@@ -879,11 +945,9 @@ function addBorderCrossing() {
         </div>
         <div class="form-row">
             <div class="form-group">
-                <label>Dátum</label>
                 <input type="date" name="borderDate_${borderCrossingCount}" required>
             </div>
             <div class="form-group">
-                <label>Čas</label>
                 <input type="time" name="borderTime_${borderCrossingCount}" required>
             </div>
         </div>
@@ -904,7 +968,7 @@ function addBorderCrossing() {
         </div>
         <div class="form-group">
             <label>Stav tachometra (km)</label>
-            <input type="number" name="borderOdometer_${borderCrossingCount}" step="0.1" placeholder="0" required>
+            <input type="number" name="borderOdometer_${borderCrossingCount}" step="0.1" placeholder="0" inputmode="decimal" required>
         </div>
         <div class="form-group">
             <button type="button" class="btn-confirm" onclick="confirmBorderCrossing(${borderCrossingCount})">
@@ -937,12 +1001,17 @@ function addBorderCrossing() {
 function removeBorderCrossing(id) {
     const entry = document.getElementById(`border-${id}`);
     if (entry) {
+        // Delete from Firebase first
+        deleteSubEntry('border_crossing', `border-${id}`);
+        
+        // Then remove from DOM
         entry.remove();
         
         // Check if container is empty and show empty state
         const container = document.getElementById('borderCrossingContainer');
         if (container.children.length === 0) {
             container.innerHTML = '<p class="empty-state">Zatiaľ žiadne prechody hraníc</p>';
+            borderCrossingCount = 0; // Reset counter
         } else {
             updateContainerCompactMode('borderCrossingContainer');
         }
@@ -1070,11 +1139,9 @@ function editBorderCrossing(id) {
         </div>
         <div class="form-row">
             <div class="form-group">
-                <label>Dátum</label>
                 <input type="date" name="borderDate_${id}" value="${values.date || ''}" required>
             </div>
             <div class="form-group">
-                <label>Čas</label>
                 <input type="time" name="borderTime_${id}" value="${values.time || ''}" required>
             </div>
         </div>
@@ -1095,7 +1162,7 @@ function editBorderCrossing(id) {
         </div>
         <div class="form-group">
             <label>Stav tachometra (km)</label>
-            <input type="number" name="borderOdometer_${id}" value="${values.odometer || ''}" step="0.1" placeholder="0" required>
+            <input type="number" name="borderOdometer_${id}" value="${values.odometer || ''}" step="0.1" placeholder="0" inputmode="decimal" required>
         </div>
         <div class="form-group">
             <button type="button" class="btn-confirm" onclick="confirmBorderCrossing(${id})">
@@ -1165,7 +1232,9 @@ function addStop() {
         return;
     }
     
-    stopCount++;
+    // Get next number based on existing entries
+    const nextNumber = getNextStopNumber();
+    stopCount = Math.max(stopCount, nextNumber);
     const container = document.getElementById('stopContainer');
     
     // Remove empty state if present
@@ -1197,28 +1266,44 @@ function addStop() {
         </div>
         <div class="form-group">
             <label>Stav tachometra (km)</label>
-            <input type="number" name="stopOdometer_${stopCount}" step="0.1" placeholder="0" required>
+            <input type="number" name="stopOdometer_${stopCount}" step="0.1" placeholder="0" inputmode="decimal" required>
         </div>
-        <div class="form-row">
-            <div class="form-group">
-                <label>Dátum príchodu</label>
-                <input type="date" name="stopArrivalDate_${stopCount}" required>
-            </div>
-            <div class="form-group">
-                <label>Čas príchodu</label>
-                <input type="time" name="stopArrival_${stopCount}" required>
-            </div>
-        </div>
-        <div class="form-row">
-            <div class="form-group">
-                <label>Dátum odchodu</label>
-                <input type="date" name="stopDepartureDate_${stopCount}">
-            </div>
-            <div class="form-group">
-                <label>Čas odchodu</label>
-                <input type="time" name="stopDeparture_${stopCount}">
+        ${container.children.length === 0 ? `
+        <div class="form-group">
+            <label>Odchod</label>
+            <div class="form-row">
+                <div class="form-group">
+                    <input type="date" name="stopDepartureDate_${stopCount}" required>
+                </div>
+                <div class="form-group">
+                    <input type="time" name="stopDeparture_${stopCount}" required>
+                </div>
             </div>
         </div>
+        ` : `
+        <div class="form-group">
+            <label>Príchod</label>
+            <div class="form-row">
+                <div class="form-group">
+                    <input type="date" name="stopArrivalDate_${stopCount}" required>
+                </div>
+                <div class="form-group">
+                    <input type="time" name="stopArrival_${stopCount}" required>
+                </div>
+            </div>
+        </div>
+        <div class="form-group">
+            <label>Odchod</label>
+            <div class="form-row">
+                <div class="form-group">
+                    <input type="date" name="stopDepartureDate_${stopCount}">
+                </div>
+                <div class="form-group">
+                    <input type="time" name="stopDeparture_${stopCount}">
+                </div>
+            </div>
+        </div>
+        `}
         <div class="form-row">
             <div class="form-group">
                 <label>Naložené (kg)</label>
@@ -1247,17 +1332,118 @@ function addStop() {
 
     bindStopAutosave(stopCount);
     updateContainerCompactMode('stopContainer');
+    recalculateStopDistances();
+    recomputeHeaderFromStops();
+}
+
+// Helper function to get next entry number for stops
+function getNextStopNumber() {
+    const container = document.getElementById('stopContainer');
+    if (!container) return 1;
+    const entries = container.querySelectorAll('[id^="stop-"]');
+    return entries.length + 1;
+}
+
+// Helper function to get next entry number for refueling
+function getNextRefuelingNumber() {
+    const container = document.getElementById('refuelingContainer');
+    if (!container) return 1;
+    const entries = container.querySelectorAll('[id^="refueling-"]');
+    return entries.length + 1;
+}
+
+// Helper function to get next entry number for border crossings
+function getNextBorderCrossingNumber() {
+    const container = document.getElementById('borderCrossingContainer');
+    if (!container) return 1;
+    const entries = container.querySelectorAll('[id^="border-"]');
+    return entries.length + 1;
+}
+
+// Recalculate distances for all stops
+function recalculateStopDistances() {
+    const container = document.getElementById('stopContainer');
+    if (!container) return;
+    
+    const allStops = Array.from(container.querySelectorAll('[id^="stop-"]'));
+    allStops.forEach((stop, index) => {
+        if (index === 0) {
+            // First stop (most recent) - remove distance if exists
+            const distanceEl = stop.querySelector('.stop-distance');
+            if (distanceEl) distanceEl.remove();
+        } else {
+            // Get previous stop's odometer
+            const prevStop = allStops[index - 1];
+            let prevOdo = null;
+            const prevOdoRow = Array.from(prevStop.querySelectorAll('.confirmed-entry-row')).find(
+                row => row.querySelector('.confirmed-entry-label')?.textContent.includes('Tachometer')
+            );
+            if (prevOdoRow) {
+                const value = prevOdoRow.querySelector('.confirmed-entry-value')?.textContent;
+                if (value) {
+                    const match = value.match(/(\d+\.?\d*)/);
+                    if (match) prevOdo = parseFloat(match[1]);
+                }
+            }
+            
+            // Get current stop's odometer
+            const currentOdoRow = Array.from(stop.querySelectorAll('.confirmed-entry-row')).find(
+                row => row.querySelector('.confirmed-entry-label')?.textContent.includes('Tachometer')
+            );
+            let currentOdo = null;
+            if (currentOdoRow) {
+                const value = currentOdoRow.querySelector('.confirmed-entry-value')?.textContent;
+                if (value) {
+                    const match = value.match(/(\d+\.?\d*)/);
+                    if (match) currentOdo = parseFloat(match[1]);
+                }
+            }
+            
+            // Calculate and update distance
+            if (prevOdo != null && currentOdo != null && !isNaN(prevOdo) && !isNaN(currentOdo)) {
+                const distance = Math.abs(currentOdo - prevOdo);
+                let distanceEl = stop.querySelector('.stop-distance');
+                if (!distanceEl) {
+                    // Create distance element
+                    distanceEl = document.createElement('div');
+                    distanceEl.className = 'stop-distance';
+                    const header = stop.querySelector('.confirmed-entry-header');
+                    if (header && header.nextSibling) {
+                        stop.insertBefore(distanceEl, header.nextSibling);
+                    } else {
+                        stop.insertBefore(distanceEl, stop.querySelector('.confirmed-entry-content'));
+                    }
+                }
+                distanceEl.textContent = `${distance.toFixed(1)} km od predchádzajúcej zastávky`;
+            } else {
+                // Remove distance if can't calculate
+                const distanceEl = stop.querySelector('.stop-distance');
+                if (distanceEl) distanceEl.remove();
+            }
+        }
+    });
 }
 
 function removeStop(id) {
     const entry = document.getElementById(`stop-${id}`);
     if (entry) {
+        // Delete from Firebase first
+        deleteSubEntry('stops', `stop-${id}`);
+        
+        // Then remove from DOM
         entry.remove();
+        
+        // Recalculate distances for remaining stops
+        recalculateStopDistances();
+        
+        // Recompute header from remaining stops
+        recomputeHeaderFromStops();
         
         // Check if container is empty and show empty state
         const container = document.getElementById('stopContainer');
         if (container.children.length === 0) {
             container.innerHTML = '<p class="empty-state">Zatiaľ žiadne zastávky</p>';
+            stopCount = 0; // Reset counter
         } else {
             updateContainerCompactMode('stopContainer');
         }
@@ -1280,10 +1466,30 @@ function confirmStop(id) {
     const loaded = entry.querySelector(`[name="stopLoaded_${id}"]`)?.value || '';
     const unloaded = entry.querySelector(`[name="stopUnloaded_${id}"]`)?.value || '';
     
+    // Check if this is the first stop (last in DOM)
+    const stopContainer = document.getElementById('stopContainer');
+    const allStopsList = Array.from(stopContainer.querySelectorAll('[id^="stop-"]'));
+    const isFirstStop = allStopsList.length > 0 && allStopsList[allStopsList.length - 1].id === `stop-${id}`;
+    
     // Validate required fields
-    if (!location || !odometer || !arrivalDate || !arrival) {
-        alert('Prosím vyplňte všetky povinné polia (Miesto, Tachometer, Dátum a čas príchodu)');
+    // First stop requires: location, odometer, departure
+    // Subsequent stops require: location, odometer, arrival
+    if (!location || !odometer) {
+        alert('Prosím vyplňte všetky povinné polia (Miesto, Tachometer)');
         return;
+    }
+    if (isFirstStop) {
+        // First stop requires departure only
+        if (!departureDate || !departure) {
+            alert('Prosím vyplňte dátum a čas odchodu pre prvú zastávku');
+            return;
+        }
+    } else {
+        // Subsequent stops require arrival
+        if (!arrivalDate || !arrival) {
+            alert('Prosím vyplňte dátum a čas príchodu');
+            return;
+        }
     }
     
     // Save data first
@@ -1302,8 +1508,39 @@ function confirmStop(id) {
     };
     saveSubEntry('stops', `stop-${id}`, payload);
     
-    // Get container and move entry to top
-    const container = document.getElementById('stopContainer');
+    // Calculate distance from previous stop
+    let distanceText = '';
+    const allStopsForDistance = Array.from(stopContainer.querySelectorAll('[id^="stop-"]'));
+    const currentIndex = allStopsForDistance.findIndex(s => s.id === `stop-${id}`);
+    if (currentIndex > 0) {
+        // Get previous stop's odometer (next in array since stops are reversed)
+        const prevStop = allStopsForDistance[currentIndex - 1];
+        let prevOdo = null;
+        
+        // Try to get from form input first
+        const prevOdoInput = prevStop.querySelector('input[name^="stopOdometer_"]');
+        if (prevOdoInput && prevOdoInput.value) {
+            prevOdo = parseFloat(prevOdoInput.value);
+        } else {
+            // Try to get from confirmed entry
+            const prevOdoRow = Array.from(prevStop.querySelectorAll('.confirmed-entry-row')).find(
+                row => row.querySelector('.confirmed-entry-label')?.textContent.includes('Tachometer')
+            );
+            if (prevOdoRow) {
+                const value = prevOdoRow.querySelector('.confirmed-entry-value')?.textContent;
+                if (value) {
+                    const match = value.match(/(\d+\.?\d*)/);
+                    if (match) prevOdo = parseFloat(match[1]);
+                }
+            }
+        }
+        
+        const currentOdo = parseFloat(odometer);
+        if (prevOdo != null && currentOdo != null && !isNaN(prevOdo) && !isNaN(currentOdo)) {
+            const distance = Math.abs(currentOdo - prevOdo);
+            distanceText = `<div class="stop-distance">${distance.toFixed(1)} km od predchádzajúcej zastávky</div>`;
+        }
+    }
     
     // Convert to card view
     entry.className = 'dynamic-entry confirmed-entry';
@@ -1324,6 +1561,7 @@ function confirmStop(id) {
                 </button>
             </div>
         </div>
+        ${distanceText}
         <div class="confirmed-entry-content">
             <div class="confirmed-entry-row">
                 <span class="confirmed-entry-label">Miesto:</span>
@@ -1337,16 +1575,16 @@ function confirmStop(id) {
                 <span class="confirmed-entry-label">Tachometer:</span>
                 <span class="confirmed-entry-value">${odometer} km</span>
             </div>
-            <div class="confirmed-entry-row">
+            ${isFirstStop ? '' : (arrivalDate && arrival ? `<div class="confirmed-entry-row">
                 <span class="confirmed-entry-label">Príchod:</span>
                 <span class="confirmed-entry-value">${arrivalDate} ${arrival}</span>
-            </div>
+            </div>` : '')}
             ${departureDate && departure ? `<div class="confirmed-entry-row">
                 <span class="confirmed-entry-label">Odchod:</span>
                 <span class="confirmed-entry-value">${departureDate} ${departure}</span>
             </div>` : departure ? `<div class="confirmed-entry-row">
                 <span class="confirmed-entry-label">Odchod:</span>
-                <span class="confirmed-entry-value">${arrivalDate} ${departure}</span>
+                <span class="confirmed-entry-value">${arrivalDate || departureDate || ''} ${departure}</span>
             </div>` : ''}
             ${loaded || unloaded ? `<div class="confirmed-entry-row">
                 <span class="confirmed-entry-label">Naložené/Vyložené:</span>
@@ -1356,8 +1594,8 @@ function confirmStop(id) {
     `;
     
     // Move to top of container
-    if (container && container.firstChild !== entry) {
-        container.insertBefore(entry, container.firstChild);
+    if (stopContainer && stopContainer.firstChild !== entry) {
+        stopContainer.insertBefore(entry, stopContainer.firstChild);
     }
     
     updateContainerCompactMode('stopContainer');
@@ -1395,6 +1633,11 @@ function editStop(id) {
         }
     });
     
+    // Check if this is the first stop (last in DOM)
+    const container = document.getElementById('stopContainer');
+    const allStops = Array.from(container.querySelectorAll('[id^="stop-"]'));
+    const isFirstStop = allStops.length > 0 && allStops[allStops.length - 1].id === `stop-${id}`;
+    
     // Convert back to form
     entry.className = 'dynamic-entry';
     entry.innerHTML = `
@@ -1416,28 +1659,44 @@ function editStop(id) {
         </div>
         <div class="form-group">
             <label>Stav tachometra (km)</label>
-            <input type="number" name="stopOdometer_${id}" value="${values.odometer || ''}" step="0.1" placeholder="0" required>
+            <input type="number" name="stopOdometer_${id}" value="${values.odometer || ''}" step="0.1" placeholder="0" inputmode="decimal" required>
         </div>
-        <div class="form-row">
-            <div class="form-group">
-                <label>Dátum príchodu</label>
-                <input type="date" name="stopArrivalDate_${id}" value="${values.arrivalDate || ''}" required>
-            </div>
-            <div class="form-group">
-                <label>Čas príchodu</label>
-                <input type="time" name="stopArrival_${id}" value="${values.arrival || ''}" required>
-            </div>
-        </div>
-        <div class="form-row">
-            <div class="form-group">
-                <label>Dátum odchodu</label>
-                <input type="date" name="stopDepartureDate_${id}" value="${values.departureDate || ''}">
-            </div>
-            <div class="form-group">
-                <label>Čas odchodu</label>
-                <input type="time" name="stopDeparture_${id}" value="${values.departure || ''}">
+        ${isFirstStop ? `
+        <div class="form-group">
+            <label>Odchod</label>
+            <div class="form-row">
+                <div class="form-group">
+                    <input type="date" name="stopDepartureDate_${id}" value="${values.departureDate || ''}" required>
+                </div>
+                <div class="form-group">
+                    <input type="time" name="stopDeparture_${id}" value="${values.departure || ''}" required>
+                </div>
             </div>
         </div>
+        ` : `
+        <div class="form-group">
+            <label>Príchod</label>
+            <div class="form-row">
+                <div class="form-group">
+                    <input type="date" name="stopArrivalDate_${id}" value="${values.arrivalDate || ''}" required>
+                </div>
+                <div class="form-group">
+                    <input type="time" name="stopArrival_${id}" value="${values.arrival || ''}" required>
+                </div>
+            </div>
+        </div>
+        <div class="form-group">
+            <label>Odchod</label>
+            <div class="form-row">
+                <div class="form-group">
+                    <input type="date" name="stopDepartureDate_${id}" value="${values.departureDate || ''}">
+                </div>
+                <div class="form-group">
+                    <input type="time" name="stopDeparture_${id}" value="${values.departure || ''}">
+                </div>
+            </div>
+        </div>
+        `}
         <div class="form-row">
             <div class="form-group">
                 <label>Naložené (kg)</label>
@@ -1488,11 +1747,14 @@ function bindStopAutosave(i) {
 
 function recomputeHeaderFromStops() {
     // Find all stops in DOM and compute start/end date/time and odometer
+    // Note: stops are added at the top, so first in DOM is chronologically LAST (most recent)
     const stops = Array.from(document.querySelectorAll('[id^="stop-"]'));
     if (stops.length === 0) return;
     const parseTime = (t) => t && t.length >= 4 ? t : null;
     const toDate = (dateStr) => dateStr || null;
-    let first = null, last = null;
+    let chronologicallyFirst = null, chronologicallyLast = null;
+    
+    // Process all stops to find the chronologically first and last
     for (const el of stops) {
         // Check if it's a confirmed entry (card view) or form
         const isConfirmed = el.classList.contains('confirmed-entry');
@@ -1537,20 +1799,92 @@ function recomputeHeaderFromStops() {
             departure,
             odometer
         };
-        if (!first) first = current;
-        last = current;
+        
+        // First stop in DOM is chronologically LAST (most recent)
+        // Last stop in DOM is chronologically FIRST (oldest)
+        if (!chronologicallyLast) chronologicallyLast = current; // First in DOM = most recent
+        chronologicallyFirst = current; // Keep updating to get the last in DOM = oldest
     }
-    if (first) {
-        document.getElementById('startDate').value = toDate(first.arrivalDate);
-        document.getElementById('startTime').value = first.arrival || '';
-        document.getElementById('startOdometer').value = first.odometer != null ? first.odometer : '';
+    
+    // Set start from departure time of chronologically first stop (oldest, last in DOM)
+    if (chronologicallyFirst) {
+        // Use departure time for start (first zastávka departure)
+        document.getElementById('startDate').value = toDate(chronologicallyFirst.departureDate || chronologicallyFirst.arrivalDate);
+        document.getElementById('startTime').value = chronologicallyFirst.departure || chronologicallyFirst.arrival || '';
+        document.getElementById('startOdometer').value = chronologicallyFirst.odometer != null ? chronologicallyFirst.odometer : '';
     }
-    if (last) {
-        document.getElementById('endDate').value = toDate(last.departureDate || last.arrivalDate);
-        document.getElementById('endTime').value = last.departure || last.arrival || '';
-        document.getElementById('endOdometer').value = last.odometer != null ? last.odometer : '';
+    
+    // Set end from arrival time of the last zastávka without departure time (final destination)
+    // Iterate through stops to find the most recent one without departure
+    // (stops are ordered: first in DOM = most recent, last in DOM = oldest)
+    let finalStop = null;
+    for (const el of stops) {
+        const isConfirmed = el.classList.contains('confirmed-entry');
+        let departure, arrivalDate, arrival, odometer;
+        
+        if (isConfirmed) {
+            // Extract from card view
+            const rows = el.querySelectorAll('.confirmed-entry-row');
+            rows.forEach(row => {
+                const label = row.querySelector('.confirmed-entry-label')?.textContent.replace(':', '').trim();
+                const value = row.querySelector('.confirmed-entry-value')?.textContent.trim();
+                if (label === 'Odchod') {
+                    const parts = value.split(' ');
+                    departure = parts.length > 1 ? value : (parts[0] || null);
+                } else if (label === 'Príchod') {
+                    const parts = value.split(' ');
+                    arrivalDate = parts[0];
+                    arrival = parts[1] || '';
+                } else if (label === 'Tachometer') {
+                    odometer = asNum(value.replace(' km', ''));
+                }
+            });
+        } else {
+            // Extract from form
+            const departureDateEl = el.querySelector('input[name^="stopDepartureDate_"]');
+            const departureEl = el.querySelector('input[name^="stopDeparture_"]');
+            const arrivalDateEl = el.querySelector('input[name^="stopArrivalDate_"]');
+            const arrivalEl = el.querySelector('input[name^="stopArrival_"]');
+            const odoEl = el.querySelector('input[name^="stopOdometer_"]');
+            
+            departure = (departureDateEl?.value && departureEl?.value) ? 
+                `${departureDateEl.value} ${departureEl.value}` : 
+                (departureEl?.value || null);
+            arrivalDate = arrivalDateEl?.value || null;
+            arrival = parseTime(arrivalEl?.value || null);
+            odometer = asNum(odoEl?.value);
+        }
+        
+        // If this stop doesn't have departure AND has arrival, it's the final destination
+        // Since we iterate from first in DOM (most recent) to last (oldest),
+        // the first one without departure is the actual final destination
+        if (!departure && arrivalDate && arrival) {
+            finalStop = {
+                arrivalDate: arrivalDate || (document.getElementById('startDate')?.value || new Date().toISOString().slice(0,10)),
+                arrival,
+                odometer: odometer != null ? odometer : null
+            };
+            break; // Found the final stop (most recent without departure)
+        }
+    }
+    
+    // If no stop without departure found, use the most recent stop's departure
+    if (!finalStop && chronologicallyLast) {
+        finalStop = {
+            arrivalDate: chronologicallyLast.departureDate || chronologicallyLast.arrivalDate,
+            arrival: chronologicallyLast.departure || chronologicallyLast.arrival,
+            odometer: chronologicallyLast.odometer
+        };
+    }
+    
+    // Set end from final stop
+    if (finalStop) {
+        document.getElementById('endDate').value = toDate(finalStop.arrivalDate);
+        document.getElementById('endTime').value = finalStop.arrival || '';
+        document.getElementById('endOdometer').value = finalStop.odometer != null ? finalStop.odometer : '';
     }
     autosaveHeader();
+    updateTotalKm(); // Update total km in hlavička
 }
 
 // Form submission
@@ -1648,11 +1982,34 @@ document.getElementById('tripForm').addEventListener('submit', function(e) {
 
 
 // Update header with driver name
+function updateTotalKm() {
+    const totalKmField = document.getElementById('totalKm');
+    if (totalKmField) {
+        const startOdo = document.getElementById('startOdometer')?.value;
+        const endOdo = document.getElementById('endOdometer')?.value;
+        if (startOdo && endOdo) {
+            const start = parseFloat(startOdo);
+            const end = parseFloat(endOdo);
+            if (!isNaN(start) && !isNaN(end) && end >= start) {
+                const totalKm = (end - start).toFixed(1);
+                totalKmField.value = `${totalKm} km`;
+            } else {
+                totalKmField.value = '';
+            }
+        } else {
+            totalKmField.value = '';
+        }
+    }
+}
+
 function updateHeaderDriverName() {
     const headerName = document.getElementById('headerDriverName');
     if (headerName) {
         headerName.textContent = driverName || 'Vodič';
     }
+    
+    // Also update total km in hlavička
+    updateTotalKm();
 }
 
 // Navigation functions
@@ -1778,13 +2135,79 @@ function updateView() {
 }
 
 // Generate unique trip ID with date and timestamp
-function generateTripId(startDate) {
+function generateTripId(startDate, overrideId) {
+    if (overrideId) {
+        return overrideId;
+    }
     if (!startDate) {
         startDate = new Date().toISOString().split('T')[0];
     }
     // Format: YYYY-MM-DD_timestamp or YYYY-MM-DD_YYYY-MM-DD_id if end date exists
     const timestamp = Date.now();
     return `${startDate}_${timestamp}`;
+}
+
+function sanitizeDriveId(displayId) {
+    if (!displayId) return null;
+    return displayId.replace(/\//g, '_');
+}
+
+function restoreDriveIdFromDocId(docId) {
+    if (typeof docId !== 'string') return null;
+    const match = docId.match(/^([A-Z]{1,3}-[0-9]{4})_([0-9]{2})$/);
+    if (match) {
+        return `${match[1]}/${match[2]}`;
+    }
+    return null;
+}
+
+function resolveDisplayDriveId(docId, data, header) {
+    if (header && typeof header.driveId === 'string' && header.driveId.trim() !== '') {
+        return header.driveId;
+    }
+    if (data && typeof data.driveId === 'string' && data.driveId.trim() !== '') {
+        return data.driveId;
+    }
+    return restoreDriveIdFromDocId(docId);
+}
+
+// Generate display Drive ID like AB-0001/25
+async function generateDriveDisplayId(driverFullName, yearTwoDigits) {
+    if (!db || !driverName) return null;
+    // Build initials from provided full name (take first letters of first two tokens)
+    const parts = (driverFullName || '').trim().split(/\s+/).filter(Boolean);
+    const firstInitial = parts[0]?.[0]?.toUpperCase() || '';
+    const secondInitial = parts[1]?.[0]?.toUpperCase() || '';
+    const initials = `${firstInitial}${secondInitial}`;
+    // Scan existing trips to find the biggest sequence for these initials
+    const ridesRef = db.collection('rides').doc(driverName).collection('trips');
+    const snapshot = await ridesRef.limit(200).get();
+    let maxSeq = 0;
+    snapshot.forEach(doc => {
+        const data = doc.data() || {};
+        const header = data.header || null;
+        let driveId = null;
+        // Prefer header subdoc if present (will be loaded in separate place normally)
+        // But to avoid extra reads here, we also check flattened field on main doc if present.
+        if (data.driveId) driveId = data.driveId;
+        if (!driveId && header && header.driveId) driveId = header.driveId;
+        if (!driveId) {
+            driveId = restoreDriveIdFromDocId(doc.id);
+        }
+        if (typeof driveId === 'string' && driveId.startsWith(`${initials}-`)) {
+            const m = driveId.match(/^[A-Z]{1,3}-([0-9]{4})\/([0-9]{2})$/);
+            if (m) {
+                const num = parseInt(m[1], 10);
+                if (!Number.isNaN(num)) {
+                    if (num > maxSeq) maxSeq = num;
+                }
+            }
+        }
+    });
+    const nextSeq = (maxSeq + 1).toString().padStart(4, '0');
+    const yy = yearTwoDigits;
+    if (!initials || !yy) return null;
+    return `${initials}-${nextSeq}/${yy}`;
 }
 
 // Clear form completely
@@ -1830,16 +2253,19 @@ async function ensureCurrentRide() {
             currentTripId = doc.id;
             await loadRideData(currentTripId, false);
         } else {
-            // No incomplete ride found, create new ride with unique ID
-            const today = new Date().toISOString().split('T')[0];
-            currentTripId = generateTripId(today);
+            // No incomplete ride found - don't create a trip yet, wait for user to click "Nová jazda"
+            // Just set currentTripId to null so createNewRide will create it
+            currentTripId = null;
             clearForm();
         }
     } catch (e) {
         console.error('Error ensuring current ride:', e);
         // Fallback to creating new ride
         const today = new Date().toISOString().split('T')[0];
-        currentTripId = generateTripId(today);
+        const yearTwoDigits = new Date().getFullYear().toString().slice(-2);
+        const displayId = await generateDriveDisplayId(driverName, yearTwoDigits);
+        const sanitizedId = sanitizeDriveId(displayId);
+        currentTripId = generateTripId(today, sanitizedId);
         clearForm();
     }
 }
@@ -1872,6 +2298,8 @@ async function loadRideData(tripId, readOnly = false) {
         if (document.getElementById('endOdometer')) document.getElementById('endOdometer').value = h.endOdometer || '';
         if (document.getElementById('startFuel')) document.getElementById('startFuel').value = h.startFuel || '';
         if (document.getElementById('endFuel')) document.getElementById('endFuel').value = h.endFuel || '';
+        // Update total km after loading
+        updateTotalKm();
     } else {
         // Fallback: try loading from old structure (document data)
         const data = doc.exists ? doc.data() : {};
@@ -1887,6 +2315,8 @@ async function loadRideData(tripId, readOnly = false) {
             if (document.getElementById('endOdometer')) document.getElementById('endOdometer').value = h.endOdometer || '';
             if (document.getElementById('startFuel')) document.getElementById('startFuel').value = h.startFuel || '';
             if (document.getElementById('endFuel')) document.getElementById('endFuel').value = h.endFuel || '';
+            // Update total km after loading
+            updateTotalKm();
         }
     }
     
@@ -2092,6 +2522,37 @@ function restoreConfirmedEntry(entryId, data, prefix, num) {
             </div>
         `;
     } else if (prefix === 'stop') {
+        // Calculate distance from previous stop
+        let distanceText = '';
+        const allStops = Array.from(container.querySelectorAll('[id^="stop-"]'));
+        const currentIndex = allStops.length; // This will be the index after we add it
+        if (allStops.length > 0) {
+            // Get previous stop (most recent, first in DOM)
+            const prevStop = allStops[0];
+            let prevOdo = null;
+            
+            // Try to get from confirmed entry
+            const prevOdoRow = Array.from(prevStop.querySelectorAll('.confirmed-entry-row')).find(
+                row => row.querySelector('.confirmed-entry-label')?.textContent.includes('Tachometer')
+            );
+            if (prevOdoRow) {
+                const value = prevOdoRow.querySelector('.confirmed-entry-value')?.textContent;
+                if (value) {
+                    const match = value.match(/(\d+\.?\d*)/);
+                    if (match) prevOdo = parseFloat(match[1]);
+                }
+            }
+            
+            const currentOdo = data.odometer != null ? parseFloat(data.odometer) : null;
+            if (prevOdo != null && currentOdo != null && !isNaN(prevOdo) && !isNaN(currentOdo)) {
+                const distance = Math.abs(currentOdo - prevOdo);
+                distanceText = `<div class="stop-distance">${distance.toFixed(1)} km od predchádzajúcej zastávky</div>`;
+            }
+        }
+        
+        // Check if this is the first stop (will be last in DOM after insertion)
+        const isFirstStop = allStops.length === 0;
+        
         entry.innerHTML = `
             <div class="confirmed-entry-header">
                 <div class="confirmed-entry-title">
@@ -2109,6 +2570,7 @@ function restoreConfirmedEntry(entryId, data, prefix, num) {
                     </button>
                 </div>
             </div>
+            ${distanceText}
             <div class="confirmed-entry-content">
                 <div class="confirmed-entry-row">
                     <span class="confirmed-entry-label">Miesto:</span>
@@ -2122,16 +2584,16 @@ function restoreConfirmedEntry(entryId, data, prefix, num) {
                     <span class="confirmed-entry-label">Tachometer:</span>
                     <span class="confirmed-entry-value">${data.odometer != null ? data.odometer : ''} km</span>
                 </div>
-                <div class="confirmed-entry-row">
+                ${isFirstStop ? '' : (data.arrivalDate && data.arrival ? `<div class="confirmed-entry-row">
                     <span class="confirmed-entry-label">Príchod:</span>
-                    <span class="confirmed-entry-value">${data.arrivalDate || ''} ${data.arrival || ''}</span>
-                </div>
+                    <span class="confirmed-entry-value">${data.arrivalDate} ${data.arrival}</span>
+                </div>` : '')}
                 ${data.departureDate && data.departure ? `<div class="confirmed-entry-row">
                     <span class="confirmed-entry-label">Odchod:</span>
                     <span class="confirmed-entry-value">${data.departureDate} ${data.departure}</span>
                 </div>` : data.departure ? `<div class="confirmed-entry-row">
                     <span class="confirmed-entry-label">Odchod:</span>
-                    <span class="confirmed-entry-value">${data.arrivalDate || ''} ${data.departure}</span>
+                    <span class="confirmed-entry-value">${data.arrivalDate || data.departureDate || ''} ${data.departure}</span>
                 </div>` : ''}
                 ${(data.loaded || data.unloaded) ? `<div class="confirmed-entry-row">
                     <span class="confirmed-entry-label">Naložené/Vyložené:</span>
@@ -2141,7 +2603,12 @@ function restoreConfirmedEntry(entryId, data, prefix, num) {
         `;
     }
     
-    container.appendChild(entry);
+    // Insert at the top for stops (newest first)
+    if (prefix === 'stop' && container.firstChild) {
+        container.insertBefore(entry, container.firstChild);
+    } else {
+        container.appendChild(entry);
+    }
 }
 
 function populateEntry(entry, data, prefix, num) {
@@ -2209,7 +2676,7 @@ async function loadRideHistory() {
     const container = document.getElementById('historyContainer');
     if (!container) return;
     
-    container.innerHTML = '<p class="empty-state">Načítavam históriu...</p>';
+    container.innerHTML = '<div class="loading-state"><div class="loading-spinner"></div><p>Načítavam históriu...</p></div>';
     
     try {
         const ridesRef = db.collection('rides').doc(driverName).collection('trips');
@@ -2236,6 +2703,7 @@ async function loadRideHistory() {
                 // Fallback to old structure
                 header = data.header;
             }
+            const displayDriveId = resolveDisplayDriveId(doc.id, data, header);
             
             let sortKey = 0;
             if (data.completedAt && data.completedAt.toMillis) {
@@ -2251,7 +2719,8 @@ async function loadRideHistory() {
                 completed: data.completed || false,
                 completedAt: data.completedAt,
                 header: header,
-                sortKey: sortKey
+                sortKey: sortKey,
+                displayDriveId: displayDriveId
             });
         }
         
@@ -2262,11 +2731,28 @@ async function loadRideHistory() {
             const isCompleted = ride.completed === true;
             const header = ride.header || {};
             const startDate = header.startDate || ride.id.split('_')[0] || 'Neznámy dátum';
+            const endDate = header.endDate || null;
             const driver = header.driver || driverName || 'Vodič';
             const vehicle = header.vehiclePlate || '-';
-            const distance = header.endOdometer && header.startOdometer 
-                ? (header.endOdometer - header.startOdometer).toFixed(1) + ' km'
-                : '-';
+            const trailer = header.trailerPlate || '-';
+            const rawStartOdo = header.startOdometer != null ? parseFloat(header.startOdometer) : null;
+            const rawEndOdo = header.endOdometer != null ? parseFloat(header.endOdometer) : null;
+            let distance = '-';
+            if (!Number.isNaN(rawStartOdo) && !Number.isNaN(rawEndOdo) && rawEndOdo >= rawStartOdo) {
+                distance = (rawEndOdo - rawStartOdo).toFixed(1) + ' km';
+            }
+            const startTime = header.startTime || '';
+            const endTime = header.endTime || '';
+            const timeRange = startTime || endTime ? `${startTime || '-'}${endTime ? ' - ' + endTime : ''}` : '-';
+            const driveId = ride.displayDriveId || null;
+            
+            // Format date range: "start date - finish date" or "start date - present"
+            let dateRange = formatDate(startDate);
+            if (endDate) {
+                dateRange += ' - ' + formatDate(endDate);
+            } else if (!isCompleted) {
+                dateRange += ' - present';
+            }
             
             const item = document.createElement('div');
             item.className = 'history-item';
@@ -2280,23 +2766,40 @@ async function loadRideHistory() {
             
             item.innerHTML = `
                 <div class="history-item-header">
-                    <div class="history-item-date">${formatDate(startDate)}</div>
+                    <div class="history-item-title">
+                        <div class="history-item-id">${driveId ? driveId : dateRange}</div>
+                        <div class="history-item-dates">${dateRange}</div>
+                    </div>
                     <div class="history-item-status ${isCompleted ? 'completed' : 'in-progress'}">
                         ${isCompleted ? 'Dokončené' : 'Prebieha'}
                     </div>
                 </div>
-                <div class="history-item-details">
-                    <div class="history-item-detail">
-                        <span class="material-symbols-outlined">person</span>
-                        <span>${driver}</span>
+                <div class="history-item-body">
+                    <div class="history-item-column">
+                        <div class="history-item-row">
+                            <span class="material-symbols-outlined history-item-icon">person</span>
+                            <span class="history-item-value">${driver}</span>
+                        </div>
+                        <div class="history-item-row">
+                            <span class="material-symbols-outlined history-item-icon">schedule</span>
+                            <span class="history-item-value">${timeRange}</span>
+                        </div>
+                        <div class="history-item-row">
+                            <span class="material-symbols-outlined history-item-icon">straighten</span>
+                            <span class="history-item-value">${distance}</span>
+                        </div>
                     </div>
-                    <div class="history-item-detail">
-                        <span class="material-symbols-outlined">directions_car</span>
-                        <span>${vehicle}</span>
-                    </div>
-                    <div class="history-item-detail">
-                        <span class="material-symbols-outlined">straighten</span>
-                        <span>${distance}</span>
+                    <div class="history-item-column history-item-column-right">
+                        <div class="history-item-row">
+                            <span class="material-symbols-outlined history-item-icon">directions_car</span>
+                            <span class="history-item-value">${vehicle}</span>
+                        </div>
+                        ${trailer !== '-' ? `
+                        <div class="history-item-row">
+                            <span class="material-symbols-outlined history-item-icon">local_shipping</span>
+                            <span class="history-item-value">${trailer}</span>
+                        </div>
+                        ` : ''}
                     </div>
                 </div>
             `;
@@ -2511,12 +3014,28 @@ async function createNewRide() {
     if (!db || !driverName) return;
     
     try {
-        // Clear form first to ensure no old data persists
+        // Clear form first to ensure no old data persists (but preserve vehicle/trailer plates from access code)
+        const vehiclePlateValue = document.getElementById('vehiclePlate')?.value || '';
+        const trailerPlateValue = document.getElementById('trailerPlate')?.value || '';
+        
         clearForm();
+        
+        // Restore vehicle/trailer plates after clearForm
+        const vehiclePlateInput = document.getElementById('vehiclePlate');
+        const trailerPlateInput = document.getElementById('trailerPlate');
+        if (vehiclePlateInput && vehiclePlateValue) {
+            vehiclePlateInput.value = vehiclePlateValue;
+        }
+        if (trailerPlateInput && trailerPlateValue) {
+            trailerPlateInput.value = trailerPlateValue;
+        }
         
         // Create new unique ride ID
         const today = new Date().toISOString().split('T')[0];
-        currentTripId = generateTripId(today);
+        const yearTwoDigits = new Date().getFullYear().toString().slice(-2);
+        const displayId = await generateDriveDisplayId(driverName, yearTwoDigits);
+        const sanitizedId = sanitizeDriveId(displayId);
+        currentTripId = generateTripId(today, sanitizedId);
         
         // Initialize the document to mark it as not completed
         const docRef = getTripDocRef();
@@ -2526,7 +3045,11 @@ async function createNewRide() {
                 driverName: driverName,
                 startDate: today
             }, { merge: true });
+            // Generate and store Drive Display ID (e.g., BM-0001/25)
         }
+        
+        // Save header data including vehicle/trailer plates
+        autosaveHeader();
         
         // Navigate to ride view
         navigateToCurrentRide();

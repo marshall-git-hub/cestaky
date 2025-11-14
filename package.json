@@ -1,0 +1,21 @@
+{
+  "name": "cestaky-migration",
+  "version": "1.0.0",
+  "description": "Script to rename documents in Firestore accessCodes collection",
+  "main": "change_password.js",
+  "scripts": {
+    "rename": "node change_password.js",
+    "rename-safe": "node -e \"require('./change_password.js').renameAccessCodeDocumentsSafely().then(() => process.exit(0)).catch(e => { console.error(e); process.exit(1); })\""
+  },
+  "keywords": [
+    "firebase",
+    "firestore",
+    "migration"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "firebase-admin": "^12.0.0"
+  }
+}
+
