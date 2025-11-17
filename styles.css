@@ -377,12 +377,16 @@ input::placeholder {
 .input-overlay-wrapper {
     position: relative;
     width: 100%;
-    display: block;
+    display: flex;
+    align-items: center;
 }
 
 .input-overlay-wrapper input {
+    flex: 1;
+    width: 100%;
     padding-left: 44px;
     padding-right: 42px;
+    min-height: 48px;
 }
 
 .input-overlay-text {
@@ -410,6 +414,7 @@ input::placeholder {
     color: var(--muted-foreground);
     font-size: 20px;
     pointer-events: none;
+    z-index: 1;
 }
 
 .input-overlay-wrapper input[readonly] {
@@ -670,6 +675,22 @@ input::placeholder {
     textarea {
         font-size: 16px; /* Prevents zoom on iOS */
         padding: 10px 12px;
+    }
+
+    .input-overlay-wrapper input {
+        padding-left: 36px;
+        padding-right: 34px;
+        min-height: 52px;
+    }
+
+    .input-overlay-text {
+        left: 12px;
+        font-size: 12px;
+    }
+
+    .input-overlay-icon {
+        right: 10px;
+        font-size: 22px;
     }
 
     /* Compact form groups globally on mobile */
