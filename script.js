@@ -105,6 +105,7 @@ document.addEventListener('DOMContentLoaded', function() {
     
     document.getElementById('startDate').value = today;
     document.getElementById('startTime').value = now;
+    setupDateTimePlaceholders();
 
     // Init Firebase
     initFirebase();
@@ -127,7 +128,42 @@ document.addEventListener('DOMContentLoaded', function() {
     // Network status
     window.addEventListener('online', updateSyncChip);
     window.addEventListener('offline', updateSyncChip);
+
+    // Ensure overlay placeholders stay in sync if values change after load
+    refreshDateTimePlaceholders();
 });
+
+function setupDateTimePlaceholders() {
+    const wrappers = document.querySelectorAll('[data-placeholder-input]');
+    wrappers.forEach(wrapper => {
+        if (wrapper.dataset.overlayReady === 'true') return;
+        const input = wrapper.querySelector('input');
+        if (!input) return;
+        const updateState = () => {
+            if (input.value) {
+                wrapper.classList.add('has-value');
+            } else {
+                wrapper.classList.remove('has-value');
+            }
+        };
+        input.addEventListener('input', updateState);
+        input.addEventListener('change', updateState);
+        wrapper.dataset.overlayReady = 'true';
+        updateState();
+    });
+}
+
+function refreshDateTimePlaceholders() {
+    document.querySelectorAll('[data-placeholder-input]').forEach(wrapper => {
+        const input = wrapper.querySelector('input');
+        if (!input) return;
+        if (input.value) {
+            wrapper.classList.add('has-value');
+        } else {
+            wrapper.classList.remove('has-value');
+        }
+    });
+}
 
 // Switch between sections
 function switchSection(section) {
@@ -400,7 +436,7 @@ function debounce(pathKey, fn, delay = 700) {
 }
 
 function bindHeaderAutosave() {
-    const ids = ['vehiclePlate','trailerPlate','startDate','startTime','endDate','endTime','startOdometer','endOdometer','startFuel','endFuel'];
+    const ids = ['vehiclePlate','trailerPlate','startDate','startTime','endDate','endTime','startOdometer','endOdometer'];
     ids.forEach(id => {
         const el = document.getElementById(id);
         if (!el) return;
@@ -428,8 +464,6 @@ function autosaveHeader() {
         endTime: document.getElementById('endTime').value || null,
         startOdometer: asNum(document.getElementById('startOdometer').value),
         endOdometer: asNum(document.getElementById('endOdometer').value),
-        startFuel: asNum(document.getElementById('startFuel').value),
-        endFuel: asNum(document.getElementById('endFuel').value),
         lastUpdatedAt: firebase.firestore.FieldValue.serverTimestamp(),
     };
     hasPendingWrites = true; updateSyncChip();
@@ -470,6 +504,60 @@ function deleteSubEntry(collectionName, idSuffix) {
 }
 
 function asNum(v) { const n = parseFloat(v); return isNaN(n) ? null : n; }
+
+function getEntryNumberFromId(id) {
+    if (typeof id !== 'string') return -Infinity;
+    const match = id.match(/-(\d+)$/);
+    return match ? parseInt(match[1], 10) : -Infinity;
+}
+
+function updateEntryDisplayNumbers(containerId, prefix, label) {
+    const container = document.getElementById(containerId);
+    if (!container) return;
+    const entries = Array.from(container.querySelectorAll(`[id^="${prefix}-"]`));
+    if (entries.length === 0) return;
+    entries.sort((a, b) => getEntryNumberFromId(a.id) - getEntryNumberFromId(b.id));
+    entries.forEach((entry, index) => {
+        const displayNumber = index + 1;
+        const entryNumberEl = entry.querySelector('.entry-number');
+        if (entryNumberEl) {
+            entryNumberEl.textContent = `${label} #${displayNumber}`;
+        }
+        const titleTextEl = entry.querySelector('.confirmed-entry-title span:last-child');
+        if (titleTextEl && titleTextEl.textContent?.includes('#')) {
+            titleTextEl.textContent = `${label} #${displayNumber}`;
+        }
+    });
+}
+
+function refreshStopNumbers() {
+    updateEntryDisplayNumbers('stopContainer', 'stop', 'Zastávka');
+}
+
+function refreshRefuelingNumbers() {
+    updateEntryDisplayNumbers('refuelingContainer', 'refueling', 'Tankovanie');
+}
+
+function refreshBorderNumbers() {
+    updateEntryDisplayNumbers('borderCrossingContainer', 'border', 'Prechod');
+}
+
+function insertEntrySorted(container, entry, prefix) {
+    if (!container || !entry) return;
+    const newNumber = getEntryNumberFromId(entry.id);
+    if (!isFinite(newNumber)) {
+        container.appendChild(entry);
+        return;
+    }
+    const selector = `[id^="${prefix}-"]`;
+    const siblings = Array.from(container.children).filter(child => child !== entry && child.matches && child.matches(selector));
+    const target = siblings.find(child => getEntryNumberFromId(child.id) < newNumber);
+    if (target) {
+        container.insertBefore(entry, target);
+    } else {
+        container.appendChild(entry);
+    }
+}
 
 // Check if there's an unconfirmed (form) entry in container
 function hasUnconfirmedEntry(containerId) {
@@ -589,12 +677,8 @@ function addRefueling() {
         </div>
     `;
     
-    // Insert at the top (before first child, or append if empty)
-    if (container.firstChild) {
-        container.insertBefore(entry, container.firstChild);
-    } else {
-        container.appendChild(entry);
-    }
+    insertEntrySorted(container, entry, 'refueling');
+    refreshRefuelingNumbers();
     entry.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 
     // Bind autosave for this entry
@@ -619,6 +703,7 @@ function removeRefueling(id) {
         } else {
             updateContainerCompactMode('refuelingContainer');
         }
+        refreshRefuelingNumbers();
     }
 }
 
@@ -717,12 +802,12 @@ function confirmRefueling(id) {
         </div>
     `;
     
-    // Move to top of container
-    if (container && container.firstChild !== entry) {
-        container.insertBefore(entry, container.firstChild);
+    if (container) {
+        insertEntrySorted(container, entry, 'refueling');
     }
     
     updateContainerCompactMode('refuelingContainer');
+    refreshRefuelingNumbers();
 }
 
 // Edit refueling entry - convert back to form
@@ -814,6 +899,7 @@ function editRefueling(id) {
     // Re-bind autosave
     bindRefuelingAutosave(id);
     updateContainerCompactMode('refuelingContainer');
+    refreshRefuelingNumbers();
 }
 
 // Update container to compact mode if 3+ entries
@@ -866,6 +952,10 @@ function getAllCountries() {
 function updateBorderToDropdown(id, fromCountry) {
     const toSelect = document.querySelector(`[name="borderTo_${id}"]`);
     if (!toSelect) return;
+    if (!fromCountry) {
+        toSelect.innerHTML = '<option value="">Vyberte štát</option>';
+        return;
+    }
     
     // Clear existing options
     toSelect.innerHTML = '<option value="">Vyberte štát</option>';
@@ -906,6 +996,30 @@ function updateBorderToDropdown(id, fromCountry) {
     }
 }
 
+function getLastBorderDestinationCountry() {
+    const container = document.getElementById('borderCrossingContainer');
+    if (!container) return null;
+    const entries = Array.from(container.querySelectorAll('[id^="border-"]'));
+    for (const entry of entries) {
+        if (entry.classList.contains('confirmed-entry')) {
+            const rows = entry.querySelectorAll('.confirmed-entry-row');
+            for (const row of rows) {
+                const label = row.querySelector('.confirmed-entry-label')?.textContent.replace(':', '').trim();
+                if (label === 'Štát do') {
+                    const value = row.querySelector('.confirmed-entry-value')?.textContent || '';
+                    const code = value.split(' - ')[0]?.trim();
+                    if (code) return code.toUpperCase();
+                }
+            }
+        } else {
+            const select = entry.querySelector(`select[name^="borderTo_"]`);
+            const value = select?.value;
+            if (value) return value.toUpperCase();
+        }
+    }
+    return null;
+}
+
 // Add border crossing entry
 function addBorderCrossing() {
     // Check if there's already an unconfirmed entry
@@ -918,6 +1032,7 @@ function addBorderCrossing() {
     const nextNumber = getNextBorderCrossingNumber();
     borderCrossingCount = Math.max(borderCrossingCount, nextNumber);
     const container = document.getElementById('borderCrossingContainer');
+    const suggestedFromCountry = getLastBorderDestinationCountry();
     
     // Remove empty state if present
     const emptyState = container.querySelector('.empty-state');
@@ -978,20 +1093,29 @@ function addBorderCrossing() {
         </div>
     `;
     
-    // Insert at the top (before first child, or append if empty)
-    if (container.firstChild) {
-        container.insertBefore(entry, container.firstChild);
-    } else {
-        container.appendChild(entry);
-    }
+    insertEntrySorted(container, entry, 'border');
+    refreshBorderNumbers();
     entry.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 
     // Add event listener for "from" country change
     const fromSelect = document.getElementById(`borderFrom_${borderCrossingCount}`);
     if (fromSelect) {
+        if (suggestedFromCountry) {
+            fromSelect.value = suggestedFromCountry;
+            updateBorderToDropdown(borderCrossingCount, suggestedFromCountry);
+        }
         fromSelect.addEventListener('change', function() {
             updateBorderToDropdown(borderCrossingCount, this.value);
         });
+    }
+
+    if (suggestedFromCountry) {
+        setTimeout(() => {
+            const toSelect = document.getElementById(`borderTo_${borderCrossingCount}`);
+            if (toSelect) {
+                toSelect.value = '';
+            }
+        }, 0);
     }
 
     bindBorderAutosave(borderCrossingCount);
@@ -1015,6 +1139,7 @@ function removeBorderCrossing(id) {
         } else {
             updateContainerCompactMode('borderCrossingContainer');
         }
+        refreshBorderNumbers();
     }
 }
 
@@ -1094,12 +1219,12 @@ function confirmBorderCrossing(id) {
         </div>
     `;
     
-    // Move to top of container
-    if (container && container.firstChild !== entry) {
-        container.insertBefore(entry, container.firstChild);
+    if (container) {
+        insertEntrySorted(container, entry, 'border');
     }
     
     updateContainerCompactMode('borderCrossingContainer');
+    refreshBorderNumbers();
 }
 
 // Edit border crossing entry - convert back to form
@@ -1196,6 +1321,7 @@ function editBorderCrossing(id) {
     // Re-bind autosave
     bindBorderAutosave(id);
     updateContainerCompactMode('borderCrossingContainer');
+    refreshBorderNumbers();
 }
 
 function bindBorderAutosave(i) {
@@ -1322,12 +1448,8 @@ function addStop() {
         </div>
     `;
     
-    // Insert at the top (before first child, or append if empty)
-    if (container.firstChild) {
-        container.insertBefore(entry, container.firstChild);
-    } else {
-        container.appendChild(entry);
-    }
+    insertEntrySorted(container, entry, 'stop');
+    refreshStopNumbers();
     entry.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 
     bindStopAutosave(stopCount);
@@ -1364,64 +1486,53 @@ function getNextBorderCrossingNumber() {
 function recalculateStopDistances() {
     const container = document.getElementById('stopContainer');
     if (!container) return;
-    
-    const allStops = Array.from(container.querySelectorAll('[id^="stop-"]'));
-    allStops.forEach((stop, index) => {
-        if (index === 0) {
-            // First stop (most recent) - remove distance if exists
-            const distanceEl = stop.querySelector('.stop-distance');
-            if (distanceEl) distanceEl.remove();
-        } else {
-            // Get previous stop's odometer
-            const prevStop = allStops[index - 1];
-            let prevOdo = null;
-            const prevOdoRow = Array.from(prevStop.querySelectorAll('.confirmed-entry-row')).find(
-                row => row.querySelector('.confirmed-entry-label')?.textContent.includes('Tachometer')
-            );
-            if (prevOdoRow) {
-                const value = prevOdoRow.querySelector('.confirmed-entry-value')?.textContent;
-                if (value) {
-                    const match = value.match(/(\d+\.?\d*)/);
-                    if (match) prevOdo = parseFloat(match[1]);
+
+    container.querySelectorAll('.stop-distance').forEach(el => el.remove());
+
+    const entries = Array.from(container.querySelectorAll('[id^="stop-"]'));
+    let prevConfirmed = null;
+
+    entries.forEach(entry => {
+        if (!entry.classList.contains('confirmed-entry')) {
+            return;
+        }
+
+        const currentOdo = getStopOdometerValue(entry);
+        if (prevConfirmed) {
+            const prevOdo = getStopOdometerValue(prevConfirmed);
+            if (prevOdo != null && currentOdo != null) {
+                const rawDistance = Math.abs(currentOdo - prevOdo);
+                if (!isFinite(rawDistance)) {
+                    prevConfirmed = entry;
+                    return;
                 }
-            }
-            
-            // Get current stop's odometer
-            const currentOdoRow = Array.from(stop.querySelectorAll('.confirmed-entry-row')).find(
-                row => row.querySelector('.confirmed-entry-label')?.textContent.includes('Tachometer')
-            );
-            let currentOdo = null;
-            if (currentOdoRow) {
-                const value = currentOdoRow.querySelector('.confirmed-entry-value')?.textContent;
-                if (value) {
-                    const match = value.match(/(\d+\.?\d*)/);
-                    if (match) currentOdo = parseFloat(match[1]);
-                }
-            }
-            
-            // Calculate and update distance
-            if (prevOdo != null && currentOdo != null && !isNaN(prevOdo) && !isNaN(currentOdo)) {
-                const distance = Math.abs(currentOdo - prevOdo);
-                let distanceEl = stop.querySelector('.stop-distance');
-                if (!distanceEl) {
-                    // Create distance element
-                    distanceEl = document.createElement('div');
-                    distanceEl.className = 'stop-distance';
-                    const header = stop.querySelector('.confirmed-entry-header');
-                    if (header && header.nextSibling) {
-                        stop.insertBefore(distanceEl, header.nextSibling);
-                    } else {
-                        stop.insertBefore(distanceEl, stop.querySelector('.confirmed-entry-content'));
-                    }
-                }
-                distanceEl.textContent = `${distance.toFixed(1)} km od predchádzajúcej zastávky`;
-            } else {
-                // Remove distance if can't calculate
-                const distanceEl = stop.querySelector('.stop-distance');
-                if (distanceEl) distanceEl.remove();
+                const indicator = document.createElement('div');
+                indicator.className = 'stop-distance';
+                const distance = Math.round(rawDistance);
+                indicator.textContent = `${distance} km od predchádzajúcej zastávky`;
+                container.insertBefore(indicator, entry);
             }
         }
+
+        prevConfirmed = entry;
     });
+}
+
+function getStopOdometerValue(entry) {
+    if (!entry) return null;
+    const dataValue = entry.dataset?.odometer;
+    if (dataValue !== undefined) {
+        const parsed = parseFloat(dataValue);
+        if (!isNaN(parsed)) return parsed;
+    }
+    const row = Array.from(entry.querySelectorAll('.confirmed-entry-row')).find(
+        r => r.querySelector('.confirmed-entry-label')?.textContent.includes('Tachometer')
+    );
+    if (!row) return null;
+    const text = row.querySelector('.confirmed-entry-value')?.textContent;
+    if (!text) return null;
+    const match = text.match(/(\d+\.?\d*)/);
+    return match ? parseFloat(match[1]) : null;
 }
 
 function removeStop(id) {
@@ -1447,6 +1558,7 @@ function removeStop(id) {
         } else {
             updateContainerCompactMode('stopContainer');
         }
+        refreshStopNumbers();
     }
 }
 
@@ -1508,40 +1620,6 @@ function confirmStop(id) {
     };
     saveSubEntry('stops', `stop-${id}`, payload);
     
-    // Calculate distance from previous stop
-    let distanceText = '';
-    const allStopsForDistance = Array.from(stopContainer.querySelectorAll('[id^="stop-"]'));
-    const currentIndex = allStopsForDistance.findIndex(s => s.id === `stop-${id}`);
-    if (currentIndex > 0) {
-        // Get previous stop's odometer (next in array since stops are reversed)
-        const prevStop = allStopsForDistance[currentIndex - 1];
-        let prevOdo = null;
-        
-        // Try to get from form input first
-        const prevOdoInput = prevStop.querySelector('input[name^="stopOdometer_"]');
-        if (prevOdoInput && prevOdoInput.value) {
-            prevOdo = parseFloat(prevOdoInput.value);
-        } else {
-            // Try to get from confirmed entry
-            const prevOdoRow = Array.from(prevStop.querySelectorAll('.confirmed-entry-row')).find(
-                row => row.querySelector('.confirmed-entry-label')?.textContent.includes('Tachometer')
-            );
-            if (prevOdoRow) {
-                const value = prevOdoRow.querySelector('.confirmed-entry-value')?.textContent;
-                if (value) {
-                    const match = value.match(/(\d+\.?\d*)/);
-                    if (match) prevOdo = parseFloat(match[1]);
-                }
-            }
-        }
-        
-        const currentOdo = parseFloat(odometer);
-        if (prevOdo != null && currentOdo != null && !isNaN(prevOdo) && !isNaN(currentOdo)) {
-            const distance = Math.abs(currentOdo - prevOdo);
-            distanceText = `<div class="stop-distance">${distance.toFixed(1)} km od predchádzajúcej zastávky</div>`;
-        }
-    }
-    
     // Convert to card view
     entry.className = 'dynamic-entry confirmed-entry';
     entry.innerHTML = `
@@ -1561,7 +1639,6 @@ function confirmStop(id) {
                 </button>
             </div>
         </div>
-        ${distanceText}
         <div class="confirmed-entry-content">
             <div class="confirmed-entry-row">
                 <span class="confirmed-entry-label">Miesto:</span>
@@ -1575,10 +1652,10 @@ function confirmStop(id) {
                 <span class="confirmed-entry-label">Tachometer:</span>
                 <span class="confirmed-entry-value">${odometer} km</span>
             </div>
-            ${isFirstStop ? '' : (arrivalDate && arrival ? `<div class="confirmed-entry-row">
+            ${arrivalDate && arrival ? `<div class="confirmed-entry-row">
                 <span class="confirmed-entry-label">Príchod:</span>
                 <span class="confirmed-entry-value">${arrivalDate} ${arrival}</span>
-            </div>` : '')}
+            </div>` : ''}
             ${departureDate && departure ? `<div class="confirmed-entry-row">
                 <span class="confirmed-entry-label">Odchod:</span>
                 <span class="confirmed-entry-value">${departureDate} ${departure}</span>
@@ -1592,13 +1669,16 @@ function confirmStop(id) {
             </div>` : ''}
         </div>
     `;
+    entry.dataset.odometer = asNum(odometer) ?? '';
     
-    // Move to top of container
-    if (stopContainer && stopContainer.firstChild !== entry) {
-        stopContainer.insertBefore(entry, stopContainer.firstChild);
+    if (stopContainer) {
+        insertEntrySorted(stopContainer, entry, 'stop');
     }
     
     updateContainerCompactMode('stopContainer');
+    recalculateStopDistances();
+    recomputeHeaderFromStops();
+    refreshStopNumbers();
 }
 
 // Edit stop entry - convert back to form
@@ -1717,7 +1797,11 @@ function editStop(id) {
     
     // Re-bind autosave
     bindStopAutosave(id);
+    delete entry.dataset.odometer;
     updateContainerCompactMode('stopContainer');
+    recalculateStopDistances();
+    recomputeHeaderFromStops();
+    refreshStopNumbers();
 }
 
 function bindStopAutosave(i) {
@@ -1965,9 +2049,7 @@ document.getElementById('tripForm').addEventListener('submit', function(e) {
             endDate: data.endDate,
             endTime: data.endTime,
             startOdometer: data.startOdometer,
-            endOdometer: data.endOdometer,
-            startFuel: data.startFuel,
-            endFuel: data.endFuel
+            endOdometer: data.endOdometer
         },
         refuelings: refuelings,
         borderCrossings: borderCrossings,
@@ -2230,8 +2312,7 @@ function clearForm() {
     document.getElementById('endTime').value = '';
     document.getElementById('startOdometer').value = '';
     document.getElementById('endOdometer').value = '';
-    document.getElementById('startFuel').value = '';
-    document.getElementById('endFuel').value = '';
+    refreshDateTimePlaceholders();
     
     // Restore vehicle plate and trailer plate from access code if available
     // (This will be set during login, but we don't clear them here to preserve user input)
@@ -2296,10 +2377,9 @@ async function loadRideData(tripId, readOnly = false) {
         if (document.getElementById('endTime')) document.getElementById('endTime').value = h.endTime || '';
         if (document.getElementById('startOdometer')) document.getElementById('startOdometer').value = h.startOdometer || '';
         if (document.getElementById('endOdometer')) document.getElementById('endOdometer').value = h.endOdometer || '';
-        if (document.getElementById('startFuel')) document.getElementById('startFuel').value = h.startFuel || '';
-        if (document.getElementById('endFuel')) document.getElementById('endFuel').value = h.endFuel || '';
         // Update total km after loading
         updateTotalKm();
+        refreshDateTimePlaceholders();
     } else {
         // Fallback: try loading from old structure (document data)
         const data = doc.exists ? doc.data() : {};
@@ -2313,12 +2393,13 @@ async function loadRideData(tripId, readOnly = false) {
             if (document.getElementById('endTime')) document.getElementById('endTime').value = h.endTime || '';
             if (document.getElementById('startOdometer')) document.getElementById('startOdometer').value = h.startOdometer || '';
             if (document.getElementById('endOdometer')) document.getElementById('endOdometer').value = h.endOdometer || '';
-            if (document.getElementById('startFuel')) document.getElementById('startFuel').value = h.startFuel || '';
-            if (document.getElementById('endFuel')) document.getElementById('endFuel').value = h.endFuel || '';
             // Update total km after loading
             updateTotalKm();
+            refreshDateTimePlaceholders();
         }
     }
+    
+    refreshDateTimePlaceholders();
     
     if (readOnly) return;
     
@@ -2396,9 +2477,15 @@ async function loadSubCollection(collectionName, prefix, addFn, bindFn) {
     });
     
     // Update compact mode after loading
-    if (prefix === 'refueling') updateContainerCompactMode('refuelingContainer');
-    else if (prefix === 'border') updateContainerCompactMode('borderCrossingContainer');
-    else if (prefix === 'stop') updateContainerCompactMode('stopContainer');
+    if (prefix === 'refueling') {
+        updateContainerCompactMode('refuelingContainer');
+    } else if (prefix === 'border') {
+        updateContainerCompactMode('borderCrossingContainer');
+    } else if (prefix === 'stop') {
+        updateContainerCompactMode('stopContainer');
+        recalculateStopDistances();
+        recomputeHeaderFromStops();
+    }
 }
 
 // Restore confirmed entry as card view
@@ -2522,37 +2609,6 @@ function restoreConfirmedEntry(entryId, data, prefix, num) {
             </div>
         `;
     } else if (prefix === 'stop') {
-        // Calculate distance from previous stop
-        let distanceText = '';
-        const allStops = Array.from(container.querySelectorAll('[id^="stop-"]'));
-        const currentIndex = allStops.length; // This will be the index after we add it
-        if (allStops.length > 0) {
-            // Get previous stop (most recent, first in DOM)
-            const prevStop = allStops[0];
-            let prevOdo = null;
-            
-            // Try to get from confirmed entry
-            const prevOdoRow = Array.from(prevStop.querySelectorAll('.confirmed-entry-row')).find(
-                row => row.querySelector('.confirmed-entry-label')?.textContent.includes('Tachometer')
-            );
-            if (prevOdoRow) {
-                const value = prevOdoRow.querySelector('.confirmed-entry-value')?.textContent;
-                if (value) {
-                    const match = value.match(/(\d+\.?\d*)/);
-                    if (match) prevOdo = parseFloat(match[1]);
-                }
-            }
-            
-            const currentOdo = data.odometer != null ? parseFloat(data.odometer) : null;
-            if (prevOdo != null && currentOdo != null && !isNaN(prevOdo) && !isNaN(currentOdo)) {
-                const distance = Math.abs(currentOdo - prevOdo);
-                distanceText = `<div class="stop-distance">${distance.toFixed(1)} km od predchádzajúcej zastávky</div>`;
-            }
-        }
-        
-        // Check if this is the first stop (will be last in DOM after insertion)
-        const isFirstStop = allStops.length === 0;
-        
         entry.innerHTML = `
             <div class="confirmed-entry-header">
                 <div class="confirmed-entry-title">
@@ -2570,7 +2626,6 @@ function restoreConfirmedEntry(entryId, data, prefix, num) {
                     </button>
                 </div>
             </div>
-            ${distanceText}
             <div class="confirmed-entry-content">
                 <div class="confirmed-entry-row">
                     <span class="confirmed-entry-label">Miesto:</span>
@@ -2584,10 +2639,10 @@ function restoreConfirmedEntry(entryId, data, prefix, num) {
                     <span class="confirmed-entry-label">Tachometer:</span>
                     <span class="confirmed-entry-value">${data.odometer != null ? data.odometer : ''} km</span>
                 </div>
-                ${isFirstStop ? '' : (data.arrivalDate && data.arrival ? `<div class="confirmed-entry-row">
+                ${(data.arrivalDate && data.arrival) ? `<div class="confirmed-entry-row">
                     <span class="confirmed-entry-label">Príchod:</span>
                     <span class="confirmed-entry-value">${data.arrivalDate} ${data.arrival}</span>
-                </div>` : '')}
+                </div>` : ''}
                 ${data.departureDate && data.departure ? `<div class="confirmed-entry-row">
                     <span class="confirmed-entry-label">Odchod:</span>
                     <span class="confirmed-entry-value">${data.departureDate} ${data.departure}</span>
@@ -2601,13 +2656,18 @@ function restoreConfirmedEntry(entryId, data, prefix, num) {
                 </div>` : ''}
             </div>
         `;
+        entry.dataset.odometer = data.odometer != null ? data.odometer : '';
     }
     
-    // Insert at the top for stops (newest first)
-    if (prefix === 'stop' && container.firstChild) {
-        container.insertBefore(entry, container.firstChild);
-    } else {
-        container.appendChild(entry);
+    const prefixKey = prefix === 'refueling' ? 'refueling' : prefix === 'border' ? 'border' : 'stop';
+    insertEntrySorted(container, entry, prefixKey);
+    
+    if (prefix === 'refueling') {
+        refreshRefuelingNumbers();
+    } else if (prefix === 'border') {
+        refreshBorderNumbers();
+    } else if (prefix === 'stop') {
+        refreshStopNumbers();
     }
 }
 
@@ -2859,8 +2919,6 @@ async function loadPastRide(tripId) {
             { key: 'endTime', label: 'Čas konca' },
             { key: 'startOdometer', label: 'Začiatočný stav (km)', format: (v) => v != null ? v.toFixed(1) : null },
             { key: 'endOdometer', label: 'Konečný stav (km)', format: (v) => v != null ? v.toFixed(1) : null },
-            { key: 'startFuel', label: 'Začiatočné PHM (l)', format: (v) => v != null ? v.toFixed(1) : null },
-            { key: 'endFuel', label: 'Konečné PHM (l)', format: (v) => v != null ? v.toFixed(1) : null },
         ]);
         html += '</div>';
         
